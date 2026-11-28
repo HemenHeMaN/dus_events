@@ -162,3 +162,7 @@ def write_events_json(path, events, label=""):
 
     out.write_text(json.dumps({"updated": TODAY, "events": events}, ensure_ascii=False, indent=0), encoding="utf-8")
     print(f"{label}: {len(events)} Events geschrieben nach {out}")
+
+
+# Ersetzt die Funktion oben: schreibt nach Firestore statt in JSON-Dateien
+from firebase_store import write_events_json  # noqa: E402,F811
