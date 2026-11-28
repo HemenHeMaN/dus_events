@@ -468,12 +468,46 @@ const WEEKDAYS = ["Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Fr
 let allEvents = [];
 let activeVenues = new Set(VENUES.map(v => v.venue));
 
-async function loadAllEvents() {
-  const cacheBuster = "?v=" + new Date().getTime(); // Erzeugt einen eindeutigen Zeitstempel pro Aufruf
-  const results = await Promise.allSettled(
-    FILES.map(f => fetch(f + cacheBuster).then(r => r.json()))
-  );
+// Werte aus Firebase-Konsole > Projekteinstellungen > Deine Apps (Web)
+const FIREBASE_CONFIG = {
+  apiKey: "HIER_EINTRAGEN",
+  projectId: "HIER_EINTRAGEN",
+  appId: "HIER_EINTRAGEN",
+};
+const FIREBASE_CDN = "https://www.gstatic.com/firebasejs/13.4.0/";
+const FIRESTORE_SOURCES = new Set(["arena", "dome", "meh", "messe", "deg", "fortuna"]);
 
+let firestorePromise = null;
+function getFirestoreApi() {
+  if (!firestorePromise) {
+    firestorePromise = Promise.all([
+      import(FIREBASE_CDN + "firebase-app.js"),
+      import(FIREBASE_CDN + "firebase-firestore-lite.js"),
+    ]).then(([app, fs]) => ({ fs, db: fs.getFirestore(app.initializeApp(FIREBASE_CONFIG)) }));
+  }
+  return firestorePromise;
+}
+
+async function loadSource(file) {
+  const key = file.replace(".json", "");
+
+  if (!FIRESTORE_SOURCES.has(key)) {
+    const r = await fetch(file + "?v=" + Date.now());
+    return r.json();
+  }
+
+  const { fs, db } = await getFirestoreApi();
+  const snap = await fs.getDoc(fs.doc(db, "events", key));
+  if (!snap.exists()) throw new Error("Dokument fehlt: " + key);
+  const data = snap.data();
+  return {
+    updated: data.updated,
+    events: data.events.map(e => [e.start, e.end, e.name, e.venue, e.note]),
+  };
+}
+
+async function loadAllEvents() {
+  const results = await Promise.allSettled(FILES.map(loadSource));
 
   let events = [];
   let loadedCount = 0;
@@ -481,12 +515,10 @@ async function loadAllEvents() {
 
   results.forEach((res, i) => {
     if (res.status === "fulfilled") {
-      let venueKey = FILES[i].replace(".json", "");
-      let fetchedEvents = (res.value.events || []).map(e => {
-        return [e[0], e[1], e[2], venueKey, e[4]];
-      });
-
-      events = events.concat(fetchedEvents);
+      const venueKey = FILES[i].replace(".json", "");
+      events = events.concat(
+        (res.value.events || []).map(e => [e[0], e[1], e[2], venueKey, e[4]])
+      );
       if (res.value.updated) updatedTimes.push(res.value.updated);
       loadedCount++;
     } else {
