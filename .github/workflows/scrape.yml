@@ -34,5 +34,5 @@ jobs:
 
       - name: Run scraper
         env:
-          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.DUSEVENTSFIREBASE }}
         run: python scrape_${{ matrix.quelle }}.py
