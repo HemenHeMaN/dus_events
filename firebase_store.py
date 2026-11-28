@@ -7,6 +7,8 @@ from zoneinfo import ZoneInfo
 import firebase_admin
 from firebase_admin import credentials, firestore
 
+MAX_TAGE = 183  # nur die nächsten 6 Monate speichern
+
 
 def _db():
     if not firebase_admin._apps:
@@ -29,7 +31,9 @@ def _to_map(row):
 def write_events_firestore(source, events, label):
     # Wie bisher: vergangene Termine und Duplikate entfernen
     today = dt.datetime.now(ZoneInfo("Europe/Berlin")).date().isoformat()
-    events = [list(r) for r in {tuple(r) for r in events} if (r[1] or r[0]) >= today]
+    limit = (dt.date.fromisoformat(today) + dt.timedelta(days=MAX_TAGE)).isoformat()
+    events = [list(r) for r in {tuple(r) for r in events}
+              if (r[1] or r[0]) >= today and r[0] <= limit]
 
     if not events:
         # Alte Daten behalten und den Workflow rot werden lassen
