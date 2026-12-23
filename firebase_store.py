@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 import firebase_admin
 from firebase_admin import credentials, firestore
 
-MAX_TAGE = 183  # nur die nächsten 6 Monate speichern
+MAX_TAGE = 365  # nur die nächsten 12 Monate speichern
 
 
 def _db():
