@@ -22,7 +22,8 @@ def main():
             events = dlive(page, "arena", ARENA_URL)
             browser.close()
     except Exception as e:
-        print("D.Live Arena Fehler:", e)
+        print("D.Live Arena Fehler:", e, flush=True)
+        raise
 
     events = [e for e in events if not is_fortuna_title(e[2])]
 
@@ -31,3 +32,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+```[cite: 1]
