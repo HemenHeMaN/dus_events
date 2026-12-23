@@ -123,6 +123,7 @@ def dlive(page, venue, url):
             has_text=re.compile(r"mehr\s+events\s+anzeigen", re.I)
         )
         if btn.count() == 0:
+            print(f"{venue}: Kein 'Mehr Events anzeigen'-Button mehr gefunden (Schritt {step + 1})")
             break
 
         target = btn.first
@@ -135,10 +136,12 @@ def dlive(page, venue, url):
                 target.click(force=(attempt == 1), timeout=10000)
                 clicked = True
                 break
-            except Exception:
+            except Exception as e:
+                print(f"{venue}: Klick-Versuch {attempt + 1} fehlgeschlagen:", e)
                 page.wait_for_timeout(600)
 
         if not clicked:
+            print(f"{venue}: Abbruch bei Schritt {step + 1}, Button nicht klickbar")
             break
 
         try:
@@ -160,6 +163,10 @@ def dlive(page, venue, url):
 
     links = page.eval_on_selector_all('a[href]', JS_CALENDAR)
 
+    print(f"DEBUG [{venue}] total links:", len(links))
+    for href, title in links[:30]:
+        print("DEBUG LINK:", href, "|", repr(title))
+
     found = {}
     for href, title in links:
         if not href:
@@ -174,8 +181,8 @@ def dlive(page, venue, url):
 
     out = []
     print(venue, "-", len(found), "Termine gefunden")
-
     for href, (date, title) in found.items():
+        print(f"DEBUG FOUND: {date} | {title} | {href}")
         uhrzeit = detail_time(page, href)
         out.append([date, "", title, venue, uhrzeit])
 
@@ -183,4 +190,4 @@ def dlive(page, venue, url):
 
 
 # Schreibt nach Firestore statt in lokale JSON-Dateien
-from firebase_store import write_events_json  # noqa: E402,F401
+from firebase_store import write_events_json  # noqa: E402,F811
