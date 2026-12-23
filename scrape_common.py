@@ -5,10 +5,9 @@ scrape_dome.py, scrape_meh.py, scrape_messe.py).
 Jeder einzelne Scraper importiert daraus, was er braucht, läuft aber als
 eigener, unabhängiger Prozess mit eigener JSON-Ausgabedatei.
 """
-import json
-import re
-import pathlib
 import datetime as dt
+import re
+from urllib.parse import urlsplit
 
 UA = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/124 Safari/537.36"}
 TODAY = dt.datetime.now().date().isoformat()
@@ -16,7 +15,7 @@ TODAY = dt.datetime.now().date().isoformat()
 JS_DETAIL = r"""() => {
     const body = document.body ? document.body.innerText : "";
 
-	const get = label => {
+    const get = label => {
         // Sucht nach Label, optional gefolgt von "ab", Doppelpunkt und der Uhrzeit
         const re = new RegExp(label + "(?:\\s+ab)?\\s*:?\\s*(\\d{1,2}[:.]\\d{2})", "i");
         const m = body.match(re);
@@ -45,7 +44,6 @@ JS_CALENDAR = r"""els => els.map(e => {
         if (headings && headings.length > 0) {
             const texts = Array.from(headings).map(h => h.innerText.trim()).filter(Boolean);
             if (texts.length > 0) {
-                // Mehrere gefundene Titel sauber mit " / " verknüpfen
                 return [e.href, texts.join(' / ')];
             }
         }
@@ -93,6 +91,18 @@ def detail_time(page, href):
         return ""
 
 
+def _extract_date_from_href(href):
+    path = urlsplit(href).path.rstrip("/")
+    slug = path.split("/")[-1] if path else ""
+    m = re.search(r"(\d{2})-(\d{2})-(\d{4})(?:$|[?#])", slug)
+    if not m:
+        m = re.search(r"(\d{4})-(\d{2})-(\d{2})", path)
+        if not m:
+            return None, slug
+        return f"{m[1]}-{m[2]}-{m[3]}", slug
+    return f"{m[3]}-{m[2]}-{m[1]}", slug
+
+
 def dlive(page, venue, url):
     """Scrapt einen D.Live-Eventkalender (Arena / Dome / MEH) inkl. Zeiten
     von den jeweiligen Detailseiten."""
@@ -104,15 +114,49 @@ def dlive(page, venue, url):
     except Exception:
         pass
 
-    for _ in range(40):
-        btn = page.get_by_text("Mehr Events anzeigen")
-        if btn.count() == 0 or not btn.first.is_visible():
+    prev_count = 0
+    stagnant_rounds = 0
+
+    for step in range(40):
+        links_now = len(page.eval_on_selector_all('a[href]', JS_CALENDAR))
+        btn = page.locator("button, a").filter(
+            has_text=re.compile(r"mehr\s+events\s+anzeigen", re.I)
+        )
+        if btn.count() == 0:
             break
+
+        target = btn.first
+        clicked = False
+        for attempt in range(2):
+            try:
+                target.scroll_into_view_if_needed(timeout=5000)
+                if not target.is_visible():
+                    break
+                target.click(force=(attempt == 1), timeout=10000)
+                clicked = True
+                break
+            except Exception:
+                page.wait_for_timeout(600)
+
+        if not clicked:
+            break
+
         try:
-            btn.first.click(force=True)
-            page.wait_for_timeout(1500)
+            page.wait_for_load_state("networkidle", timeout=10000)
         except Exception:
-            break
+            pass
+        page.wait_for_timeout(2000)
+
+        new_count = len(page.eval_on_selector_all('a[href]', JS_CALENDAR))
+        print(f"{venue}: Klick {step + 1} -> Links {links_now} -> {new_count}")
+
+        if new_count <= links_now and new_count <= prev_count:
+            stagnant_rounds += 1
+            if stagnant_rounds >= 2:
+                break
+        else:
+            stagnant_rounds = 0
+        prev_count = new_count
 
     links = page.eval_on_selector_all('a[href]', JS_CALENDAR)
 
@@ -121,12 +165,10 @@ def dlive(page, venue, url):
         if not href:
             continue
 
-        slug = href.rstrip("/").split("/")[-1]
-        m = re.search(r"(\d{2})-(\d{2})-(\d{4})$", slug)
-        if not m:
+        date, slug = _extract_date_from_href(href)
+        if not date:
             continue
 
-        date = f"{m[3]}-{m[2]}-{m[1]}"
         title = title.strip() if title else slug_title(slug)
         found[href] = (date, title)
 
@@ -140,29 +182,5 @@ def dlive(page, venue, url):
     return out
 
 
-def write_events_json(path, events, label=""):
-    """Schreibt die events.json einer einzelnen Quelle. Fällt bei leerer
-    Ergebnisliste auf die vorherige Datei zurück, damit ein einzelner
-    Scrape-Fehler die Webseite nicht leerräumt."""
-    out = pathlib.Path(path)
-    old = []
-    if out.exists():
-        try:
-            old = json.loads(out.read_text(encoding="utf-8")).get("events", [])
-        except Exception:
-            old = []
-
-    if not events and old:
-        print(f"{label}: keine neuen Events gefunden, behalte alten Stand ({len(old)} Events)")
-        events = old
-
-    events = [e for e in events if (e[1] or e[0]) >= TODAY]
-    events = sorted({json.dumps(e, ensure_ascii=False) for e in events})
-    events = sorted((json.loads(e) for e in events), key=lambda e: (e[0], e[2]))
-
-    out.write_text(json.dumps({"updated": TODAY, "events": events}, ensure_ascii=False, indent=0), encoding="utf-8")
-    print(f"{label}: {len(events)} Events geschrieben nach {out}")
-
-
-# Ersetzt die Funktion oben: schreibt nach Firestore statt in JSON-Dateien
-from firebase_store import write_events_json  # noqa: E402,F811
+# Schreibt nach Firestore statt in lokale JSON-Dateien
+from firebase_store import write_events_json  # noqa: E402,F401
