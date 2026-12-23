@@ -2,10 +2,9 @@
 Scrapt Fortuna-Düsseldorf-Heimspiele über OpenLigaDB (ohne Cloudflare/Playwright)
 und schreibt fortuna.json.
 
-- Läuft stabil auf GitHub Actions (kein 403-Challenge-Blocker).
 - Nutzt volle Vereinsnamen (teamName) statt Kurzformen.
-- Übernimmt keine unzuverlässigen API-Uhrzeiten (immer "Anstoß noch offen").
-- Übernimmt Datums-/Gegner-Updates sauber und behält bei Ausfall die alte Datei.
+- Zeigt Uhrzeiten nur für bestätigte Ansetzungen (CONFIRMED_TIMES oder Datum <= CONFIRMED_UNTIL),
+  sonst "Anstoß noch offen".
 """
 
 import json
@@ -26,6 +25,16 @@ LEAGUES = [
     ("dfb", "2026", True),
 ]
 
+# Bis zu diesem Datum (inklusive) sind die Anstoßzeiten im Feed verlässlich.
+# Alles danach zeigt "Anstoß noch offen", bis du das Datum hochsetzt oder unten einträgst.
+CONFIRMED_UNTIL = "2027-01-31"
+
+# Optionale manuelle Overrides für einzelne Heimspiele:
+# Key: YYYY-MM-DD, Value: "HH:MM"
+CONFIRMED_TIMES = {
+    "2027-01-23": "14:00",  # Fortuna Düsseldorf - SV Waldhof Mannheim
+}
+
 
 def _normalize_opp(name: str) -> str:
     s = (name or "").strip().lower()
@@ -41,18 +50,22 @@ def _is_fortuna_home(match: dict) -> bool:
     return "fortuna" in name and ("düsseldorf" in name or "duesseldorf" in name)
 
 
-def _extract_date_only(raw_iso: str) -> str:
+def _extract_datetime(raw_iso: str) -> tuple[str, str]:
     if not raw_iso:
-        return ""
+        return "", ""
     try:
         dt = datetime.fromisoformat(raw_iso.replace("Z", "+00:00"))
         if dt.tzinfo is None:
             dt = dt.replace(tzinfo=BERLIN_TZ)
         else:
             dt = dt.astimezone(BERLIN_TZ)
-        return dt.strftime("%Y-%m-%d")
+        date_str = dt.strftime("%Y-%m-%d")
+        time_str = dt.strftime("%H:%M")
+        if time_str == "00:00":
+            time_str = ""
+        return date_str, time_str
     except ValueError:
-        return raw_iso[:10]
+        return raw_iso[:10], ""
 
 
 def fetch_fortuna_events() -> list[list[str]]:
@@ -83,17 +96,22 @@ def fetch_fortuna_events() -> list[list[str]]:
                     continue
                 seen_ids.add(match_id)
 
-            date_str = _extract_date_only(m.get("matchDateTime") or "")
+            date_str, api_time = _extract_datetime(m.get("matchDateTime") or "")
             if not date_str:
                 continue
 
             t2 = m.get("team2") or {}
             opp_full = (t2.get("teamName") or t2.get("shortName") or "Gegner offen").strip()
 
+            # Uhrzeit nur übernehmen, wenn bestätigt (Override oder <= CONFIRMED_UNTIL)
+            confirmed_time = CONFIRMED_TIMES.get(date_str)
+            if not confirmed_time and date_str <= CONFIRMED_UNTIL:
+                confirmed_time = api_time
+
             note_parts = []
             if is_pokal:
                 note_parts.append("DFB-Pokal")
-            note_parts.append("Anstoß noch offen")
+            note_parts.append(f"Anstoß: {confirmed_time} Uhr" if confirmed_time else "Anstoß noch offen")
 
             events.append([
                 date_str,
