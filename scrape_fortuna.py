@@ -3,9 +3,9 @@ Scrapt Fortuna-Düsseldorf-Heimspiele über OpenLigaDB (ohne Cloudflare/Playwrig
 und schreibt fortuna.json.
 
 - Läuft stabil auf GitHub Actions (kein 403-Challenge-Blocker).
-- Übernimmt neue Anstoßzeiten automatisch (Upsert über Gegner-Schlüssel,
-  damit Datums-/Uhrzeitänderungen alte Einträge ersetzen).
-- Behält bei API-Ausfall (0 Events) die bestehende fortuna.json.
+- Nutzt volle Vereinsnamen (teamName) statt Kurzformen.
+- Übernimmt keine unzuverlässigen API-Uhrzeiten (immer "Anstoß noch offen").
+- Übernimmt Datums-/Gegner-Updates sauber und behält bei Ausfall die alte Datei.
 """
 
 import json
@@ -21,7 +21,6 @@ from scrape_common import write_events_json
 OUT_FILE = Path("fortuna.json")
 BERLIN_TZ = ZoneInfo("Europe/Berlin")
 
-# Bei Bedarf Saison/Liga anpassen (im Screenshot war 3. Liga zu sehen).
 LEAGUES = [
     ("bl3", "2026", False),
     ("dfb", "2026", True),
@@ -42,23 +41,18 @@ def _is_fortuna_home(match: dict) -> bool:
     return "fortuna" in name and ("düsseldorf" in name or "duesseldorf" in name)
 
 
-def _format_match_datetime(raw_iso: str) -> tuple[str, str]:
+def _extract_date_only(raw_iso: str) -> str:
     if not raw_iso:
-        return "", ""
+        return ""
     try:
         dt = datetime.fromisoformat(raw_iso.replace("Z", "+00:00"))
         if dt.tzinfo is None:
             dt = dt.replace(tzinfo=BERLIN_TZ)
         else:
             dt = dt.astimezone(BERLIN_TZ)
-        date_str = dt.strftime("%Y-%m-%d")
-        time_str = dt.strftime("%H:%M")
-        # 00:00 wird bei vielen Feeds als Platzhalter für "noch offen" genutzt
-        if time_str == "00:00":
-            time_str = ""
-        return date_str, time_str
+        return dt.strftime("%Y-%m-%d")
     except ValueError:
-        return raw_iso[:10], ""
+        return raw_iso[:10]
 
 
 def fetch_fortuna_events() -> list[list[str]]:
@@ -89,28 +83,32 @@ def fetch_fortuna_events() -> list[list[str]]:
                     continue
                 seen_ids.add(match_id)
 
-            date_str, time_str = _format_match_datetime(m.get("matchDateTime") or "")
+            date_str = _extract_date_only(m.get("matchDateTime") or "")
             if not date_str:
                 continue
 
             t2 = m.get("team2") or {}
-            opp = (t2.get("shortName") or t2.get("teamName") or "Gegner offen").strip()
+            opp_full = (t2.get("teamName") or t2.get("shortName") or "Gegner offen").strip()
 
             note_parts = []
             if is_pokal:
                 note_parts.append("DFB-Pokal")
-            note_parts.append(f"Anstoß: {time_str} Uhr" if time_str else "Anstoß noch offen")
+            note_parts.append("Anstoß noch offen")
 
             events.append([
                 date_str,
                 "",
-                f"Fortuna – {opp}",
+                f"Fortuna Düsseldorf - {opp_full}",
                 "arena",
                 ", ".join(note_parts),
             ])
 
     events.sort(key=lambda r: (r[0], r[2]))
     return events
+
+
+def _extract_opp_part(title: str) -> str:
+    return re.sub(r"^Fortuna(?:\s+Düsseldorf)?\s*[–-]\s*", "", title or "", flags=re.IGNORECASE).strip()
 
 
 def load_existing_events() -> list[list[str]]:
@@ -131,18 +129,16 @@ def upsert_fortuna_json(new_events: list[list[str]]) -> None:
         print("Fortuna: keine Events geladen -> bestehende fortuna.json bleibt unverändert.")
         return
 
-    # Indexiert nach normalisiertem Gegner, damit geänderte Uhrzeiten/Tage
-    # desselben Heimspiels den alten Eintrag sauber ersetzen.
     by_opp: dict[str, list[str]] = {}
     for row in existing:
-        opp_key = _normalize_opp(row[2].replace("Fortuna –", "").replace("Fortuna -", ""))
+        opp_key = _normalize_opp(_extract_opp_part(row[2]))
         by_opp[opp_key or f"{row[0]}|{row[2]}"] = row
 
     added = 0
     updated = 0
 
     for row in new_events:
-        opp_key = _normalize_opp(row[2].replace("Fortuna –", "").replace("Fortuna -", ""))
+        opp_key = _normalize_opp(_extract_opp_part(row[2]))
         key = opp_key or f"{row[0]}|{row[2]}"
 
         if key not in by_opp:
@@ -153,8 +149,6 @@ def upsert_fortuna_json(new_events: list[list[str]]) -> None:
 
     merged = sorted(by_opp.values(), key=lambda r: (r[0], r[2]))
 
-    # Falls scrape_common.write_events_json ein anderes Format erwartet,
-    # hier direkt konsistent schreiben:
     try:
         write_events_json(str(OUT_FILE), merged, label="Fortuna")
     except TypeError:
