@@ -57,8 +57,41 @@ JS_CALENDAR = r"""els => {
     });
 }"""
 
-HAS_EVENT_LINKS = r"""() => Array.from(document.querySelectorAll('a[href]'))
-    .some(a => /\d{2}-\d{2}-\d{4}\/?$|\d{4}-\d{2}-\d{2}/.test(a.href.split(/[?#]/)[0]))"""
+MONATE = ["januar", "februar", "märz", "april", "mai", "juni", "juli",
+          "august", "september", "oktober", "november", "dezember"]
+
+# Ein Datum im sichtbaren Text, z.B. "24 / Januar / 2027" (je eine Zeile)
+HAS_EVENT_DATES = r"""() => /(^|\n)\s*\d{1,2}\.?\s*\n\s*(Januar|Februar|März|April|Mai|Juni|Juli|August|September|Oktober|November|Dezember)\s*\n\s*20\d\d/i
+    .test(document.body.innerText)"""
+
+
+def parse_events(text, venue):
+    """Liest Events aus dem sichtbaren Text der Kalenderseite. Aufbau je Event:
+    Tag, Monat, Jahr, Wochentag, Uhrzeit, Titel, "Beginn ab ..." """
+    lines = [l.strip() for l in text.splitlines() if l.strip()]
+    starts = []
+    for i in range(len(lines) - 2):
+        tag = lines[i].rstrip(".")
+        monat = lines[i + 1].lower()
+        jahr = lines[i + 2]
+        if tag.isdigit() and monat in MONATE and re.fullmatch(r"20\d\d", jahr):
+            date = f"{jahr}-{MONATE.index(monat) + 1:02d}-{int(tag):02d}"
+            starts.append((i, date))
+
+    out = []
+    for n, (i, date) in enumerate(starts):
+        end = starts[n + 1][0] if n + 1 < len(starts) else min(i + 12, len(lines))
+        block = lines[i + 3:end]
+        # Wochentag und Uhrzeit vor dem Titel überspringen
+        while block and re.fullmatch(r"(?i)(montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag)|\d{1,2}[:.]\d{2}( Uhr)?", block[0]):
+            block = block[1:]
+        if not block:
+            continue
+        m = re.search(r"Beginn(?: ab)?\s*:?\s*(\d{1,2}[:.]\d{2})", " ".join(block))
+        zeit = m[1].replace(".", ":") if m else ""
+        note = f"Beginn: {zeit} Uhr" if zeit not in ("", "00:00") else ""
+        out.append([date, "", block[0], venue, note])
+    return out
 
 
 def slug_title(slug):
@@ -113,67 +146,37 @@ def _extract_date_from_href(href):
 
 
 def dlive(page, venue, url):
-    """Scrapt einen D.Live-Eventkalender (Arena / Dome / MEH) inkl. Zeiten
-    von den jeweiligen Detailseiten."""
-    # Nicht auf "networkidle" warten: Tracking-Skripte können das verhindern
+    """Scrapt einen D.Live-Eventkalender (Arena / Dome / MEH)."""
     response = page.goto(url, wait_until="domcontentloaded", timeout=60000)
     print(venue, "- HTTP", response.status if response else "?", flush=True)
 
     try:
-        page.wait_for_function(HAS_EVENT_LINKS, timeout=30000)
+        page.wait_for_function(HAS_EVENT_DATES, timeout=30000)
     except Exception:
-        print(venue, "- keine Event-Links. Seitentitel:", page.title())
-        print(page.inner_text("body")[:800])
+        print(venue, "- keine Termine im Text:")
+        print(page.inner_text("body")[:1500])
         raise
     page.wait_for_timeout(1500)
 
-    stagnant = 0
     for step in range(40):
-        before = len(page.eval_on_selector_all('a[href]', JS_CALENDAR))
+        before = len(parse_events(page.inner_text("body"), venue))
         btn = page.locator("button, a").filter(
             has_text=re.compile(r"mehr\s+events\s+anzeigen", re.I))
         if btn.count() == 0 or not btn.first.is_visible():
             break
-        clicked = False
-        for force in (False, True):
-            try:
-                btn.first.scroll_into_view_if_needed(timeout=5000)
-                btn.first.click(force=force, timeout=10000)
-                clicked = True
-                break
-            except Exception as e:
-                print(f"{venue}: Klick fehlgeschlagen:", e)
-                page.wait_for_timeout(600)
-        if not clicked:
+        try:
+            btn.first.click(force=True, timeout=10000)
+        except Exception as e:
+            print(f"{venue}: Klick fehlgeschlagen:", e)
             break
-        page.wait_for_timeout(2000)
-        after = len(page.eval_on_selector_all('a[href]', JS_CALENDAR))
-        print(f"{venue}: Klick {step + 1} -> Event-Links {before} -> {after}", flush=True)
-        stagnant = stagnant + 1 if after <= before else 0
-        if stagnant >= 2:
+        page.wait_for_timeout(2500)
+        after = len(parse_events(page.inner_text("body"), venue))
+        print(f"{venue}: Klick {step + 1} -> Termine {before} -> {after}", flush=True)
+        if after <= before:
             break
 
-    links = page.eval_on_selector_all('a[href]', JS_CALENDAR)
-
-    found = {}
-    for href, title in links:
-        date, slug = _extract_date_from_href(href)
-        if not date:
-            continue
-
-        title = title.strip() or slug_title(slug)
-        if is_fortuna_title(slug) and not is_fortuna_title(title):
-            title = slug_title(slug)
-        # Derselbe Link kommt oft mehrfach vor: echten Titel nicht überschreiben
-        if href not in found or found[href][1] == slug_title(slug):
-            found[href] = (date, title)
-
-    out = []
-    print(venue, "-", len(found), "Termine gefunden", flush=True)
-
-    for href, (date, title) in found.items():
-        print(" ", date, title, flush=True)
-        uhrzeit = detail_time(page, href)
-        out.append([date, "", title, venue, uhrzeit])
-
+    out = parse_events(page.inner_text("body"), venue)
+    print(venue, "-", len(out), "Termine gefunden")
+    for e in out:
+        print(" ", e[0], e[2], e[4])
     return out
