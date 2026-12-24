@@ -19,7 +19,8 @@ jobs:
     strategy:
       fail-fast: false  # ein Fehler bricht die anderen Quellen nicht ab
       matrix:
-        quelle: ${{ fromJSON(inputs.quelle == 'alle' && '["arena","dome","meh","messe","deg","fortuna"]' || format('["{0}"]', inputs.quelle)) }}
+        # Ohne Eingabe wie "alle" behandeln
+        quelle: ${{ fromJSON((inputs.quelle || 'alle') == 'alle' && '["arena","dome","meh","messe","deg","fortuna"]' || format('["{0}"]', inputs.quelle)) }}
     steps:
       - uses: actions/checkout@v4
 
@@ -35,4 +36,4 @@ jobs:
       - name: Run scraper
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.DUSEVENTSFIREBASE }}
-        run: python -u scrape_${{ matrix.quelle }}.py
+        run: python scrape_${{ matrix.quelle }}.py
