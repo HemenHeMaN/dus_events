@@ -65,7 +65,7 @@ HAS_EVENT_DATES = r"""() => /(^|\n)\s*\d{1,2}\.?\s*\n\s*(Januar|Februar|März|Ap
     .test(document.body.innerText)"""
 
 
-def parse_events(text, venue):
+def parse_events(text, venue, ort=""):
     """Liest Events aus dem sichtbaren Text der Kalenderseite. Aufbau je Event:
     Tag, Monat, Jahr, Wochentag, Uhrzeit, Titel, "Beginn ab ..." """
     lines = [l.strip() for l in text.splitlines() if l.strip()]
@@ -86,6 +86,9 @@ def parse_events(text, venue):
         while block and re.fullmatch(r"(?i)(montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag)|\d{1,2}[:.]\d{2}( Uhr)?", block[0]):
             block = block[1:]
         if not block:
+            continue
+        # Optional: nur Events, in deren Karte der Veranstaltungsort steht
+        if ort and ort.lower() not in " ".join(block[:8]).lower():
             continue
         m = re.search(r"Beginn(?: ab)?\s*:?\s*(\d{1,2}[:.]\d{2})", " ".join(block))
         zeit = m[1].replace(".", ":") if m else ""
